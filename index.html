@@ -67,6 +67,17 @@ body {
 .list-date { font-size: 0.68rem; color: var(--faint); flex-shrink: 0; }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--faint); font-size: 0.84rem; line-height: 1.7; }
 
+/* ── 패널 오버레이 (모바일/핀 상태 배경) ── */
+#panel-overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.5);
+  z-index: 9998;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+#panel-overlay.open { opacity: 1; pointer-events: auto; }
+
 /* ── 패널 ── */
 #side-panel {
   position: fixed;
@@ -90,6 +101,33 @@ body {
   flex-direction: column;
 }
 #side-panel.open { opacity: 1; pointer-events: auto; }
+
+/* 닫기 버튼 (모바일에서 표시) */
+.p-close {
+  display: none;
+  position: absolute; top: 12px; right: 12px;
+  width: 32px; height: 32px;
+  border: none; border-radius: 50%;
+  background: rgba(0,0,0,0.06); color: #6a5040;
+  font-size: 1.1rem; line-height: 1; cursor: pointer;
+  z-index: 2; align-items: center; justify-content: center;
+}
+
+/* ── 모바일 ── */
+@media (max-width: 700px) {
+  .stack-wrap.shifted { transform: none; }  /* 모바일에선 스택 안 밀기 */
+  #side-panel {
+    right: 0; left: 0; top: auto; bottom: 0;
+    margin: 0; width: 100%;
+    max-width: 100%; height: auto; max-height: 82vh;
+    border-radius: 20px 20px 0 0;
+    transform: translateY(100%);
+    transition: transform 0.3s cubic-bezier(0.34,1.1,0.64,1), opacity 0.25s ease;
+  }
+  #side-panel.open { transform: translateY(0); }
+  .p-close { display: flex; }
+  .p-header { padding-right: 52px; }
+}
 
 .p-header { display: flex; gap: 14px; align-items: center; padding: 20px 18px 16px; border-bottom: 1px solid #f0ece6; flex-shrink: 0; }
 .p-cover { width: 62px; height: 88px; border-radius: 5px; overflow: hidden; flex-shrink: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.2); position: relative; }
@@ -155,7 +193,9 @@ body {
   <div class="list-wrap" id="list-items"></div>
 </div>
 
+<div id="panel-overlay"></div>
 <div id="side-panel">
+  <button class="p-close" id="p-close" aria-label="닫기">✕</button>
   <div class="p-header" id="p-header"></div>
   <div class="p-tabs" id="p-tabs"></div>
   <div class="p-body"><div id="p-contents"></div></div>
@@ -201,13 +241,23 @@ function setYear(y){
 }
 
 /* ── 패널 ── */
-let hideTimer=null,isOverCard=false,isOverPanel=false;
+let hideTimer=null,isOverCard=false,isOverPanel=false,pinned=false;
 const panel=document.getElementById('side-panel');
+const overlay=document.getElementById('panel-overlay');
+const isTouch=window.matchMedia('(hover: none)').matches;
+
+function closePanel(){
+  pinned=false;
+  panel.classList.remove('open');
+  overlay.classList.remove('open');
+  document.getElementById('stack-wrap').classList.remove('shifted');
+}
 
 function tryClose(){
+  if(pinned)return;
   clearTimeout(hideTimer);
   hideTimer=setTimeout(()=>{
-    if(!isOverCard&&!isOverPanel){
+    if(!isOverCard&&!isOverPanel&&!pinned){
       panel.classList.remove('open');
       document.getElementById('stack-wrap').classList.remove('shifted');
     }
@@ -215,7 +265,8 @@ function tryClose(){
 }
 function closeCard(){isOverCard=false;tryClose();}
 
-function openPanel(book){
+function openPanel(book,pin){
+  if(pin){pinned=true;overlay.classList.add('open');}
   document.getElementById('stack-wrap').classList.add('shifted');
   const color=bookColor(book);
   const cph=book.coverUrl
@@ -258,7 +309,17 @@ function switchTab(i){
 
 panel.addEventListener('mouseenter',()=>{isOverPanel=true;clearTimeout(hideTimer);});
 panel.addEventListener('mouseleave',()=>{isOverPanel=false;tryClose();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){panel.classList.remove('open');document.getElementById('stack-wrap').classList.remove('shifted');}});
+overlay.addEventListener('click',closePanel);
+document.getElementById('p-close').addEventListener('click',closePanel);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});
+
+function bindCard(c,book){
+  if(!isTouch){
+    c.addEventListener('mouseenter',()=>{if(!pinned){isOverCard=true;clearTimeout(hideTimer);openPanel(book);}});
+    c.addEventListener('mouseleave',closeCard);
+  }
+  c.addEventListener('click',()=>openPanel(book,true));
+}
 
 function render(books){
   document.getElementById('year-text').textContent=currentYear?`${currentYear}년`:'전체';
@@ -276,8 +337,7 @@ function render(books){
     c.style.cssText=`background:${color};padding-top:${pad}px;padding-bottom:${pad}px;`;
     c.style.setProperty('--tx',`${off}px`);
     c.innerHTML=`<div class="stack-card-title">${esc(book.title)}</div><div class="stack-card-author">${esc(book.author)}</div>${hb?`<div class="stack-badges">${badges}</div>`:''}`;
-    c.addEventListener('mouseenter',()=>{isOverCard=true;clearTimeout(hideTimer);openPanel(book);});
-    c.addEventListener('mouseleave',closeCard);
+    bindCard(c,book);
     se.appendChild(c);
   });
 
@@ -291,8 +351,7 @@ function render(books){
     const c=document.createElement('div');
     c.className='list-card';
     c.innerHTML=`<span class="list-num">${String(num).padStart(2,'0')}</span><div class="list-cover">${ci}</div><div class="list-body"><div class="list-title">${esc(book.title)}</div><div class="list-author">${esc(book.author)}</div>${hb?`<div class="list-badges">${badges}</div>`:''}</div><span class="list-date">${fmtDate(book.addedAt)}</span>`;
-    c.addEventListener('mouseenter',()=>{isOverCard=true;clearTimeout(hideTimer);openPanel(book);});
-    c.addEventListener('mouseleave',closeCard);
+    bindCard(c,book);
     le.appendChild(c);
   });
 }
